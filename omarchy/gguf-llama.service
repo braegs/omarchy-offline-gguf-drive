@@ -1,0 +1,15 @@
+# systemd USER unit: ~/.config/systemd/user/gguf-llama.service
+[Unit]
+Description=Offline llama.cpp server from the GGUF drive (http://127.0.0.1:8080)
+After=default.target
+
+[Service]
+Type=simple
+# Extra launcher flags, e.g. --code or --model Qwen3-1.7B
+Environment=GGUF_LAUNCH_ARGS=
+ExecStart=%h/.local/bin/omarchy-gguf-autostart.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

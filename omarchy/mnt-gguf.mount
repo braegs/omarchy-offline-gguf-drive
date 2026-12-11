@@ -1,0 +1,14 @@
+# systemd SYSTEM unit: /etc/systemd/system/mnt-gguf.mount
+[Unit]
+Description=GGUF model drive (exFAT, label GGUF)
+
+[Mount]
+What=/dev/disk/by-label/GGUF
+Where=/mnt/gguf
+Type=exfat
+# uid/gid are rewritten by install-gguf-integration.sh to the Omarchy user
+Options=uid=1000,gid=1000,fmask=0022,dmask=0022,nofail,noatime
+TimeoutSec=10
+
+[Install]
+WantedBy=multi-user.target
