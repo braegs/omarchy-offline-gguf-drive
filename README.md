@@ -2,6 +2,19 @@
 
 A portable 1 TB drive with local AI models (`.gguf`), bundled `llama.cpp` runtimes for every common OS, and a hardware-aware launcher. **No internet is needed on the target computer.** The drive can also hold a bootable, offline [Omarchy](https://omarchy.org) Linux install.
 
+## Intended use
+
+This kit turns **one external USB drive into an AI model and runtime drive that works with no internet at all**:
+
+- **Plug in and run on macOS, Windows, or Linux.** It doesn't need internet, cloud accounts, or installers, and it leaves the host operating system alone. Every program and model runs straight from the drive.
+- **Picks the model for the machine.** The launcher reads the host's RAM and GPU memory (VRAM). It then starts the largest `.gguf` model that fits, using the bundled `llama.cpp` server. The server listens on `127.0.0.1` only and runs with `--offline`.
+- **Optional bootable Linux.** A separate partition can hold an x86_64 [Omarchy](https://omarchy.org) install for PCs and Intel Macs. It is built from the official offline ISO and never touches the models partition.
+- **Made for** cut-off computers, travel, field work, privacy-sensitive work, and keeping an offline backup of capable local models.
+
+It is **not** a hosted service and does not phone home. Model files are not stored in this repo. The scripts download them from Hugging Face on a connected prep machine, check them against `models-manifest.json`, and from then on everything runs offline.
+
+> **Repository policy:** this repo is maintained by its owner and is effectively read-only for the public. Model suggestions are welcome through the process below. Pull requests and code changes from others are not accepted.
+
 ## Drive layout (GPT)
 
 | # | Name | Format | Size | Purpose |
@@ -81,6 +94,26 @@ sudo ./build-omarchy-partition.sh free-space --device /dev/sdX   # deletes only 
 The integration also works on an Omarchy install that already exists (for example the Mac mini's internal disk). Run `install-gguf-integration.sh` there and the drive auto-mounts at `/mnt/gguf` when plugged in (udev rule + `mnt-gguf.mount`). `gguf-llama.service` (systemd user unit) then runs `launch.sh`, which picks the model for that machine's hardware. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
 
 **Limits:** Omarchy installs hardware-specific packages for the machine it was installed on. It usually boots on other x86_64 hardware, but some GPUs (especially NVIDIA) may need extra drivers that are not set up for that machine. TPM auto-unlock is tied to the install machine; other machines ask for the LUKS password.
+
+## Suggesting models for future offline drives
+
+Have a `.gguf` model you think belongs on a future offline drive? **Suggest it in Discussions:**
+
+👉 **[Suggest a model](https://github.com/braegs/omarchy-offline-gguf-drive/discussions/new?category=ideas)** (Discussions → *Ideas*, with a short form)
+
+Please include:
+
+| Field | Example |
+|---|---|
+| Model name | Qwen3-30B-A3B |
+| Hugging Face repo and file | `unsloth/Qwen3-30B-A3B-GGUF` / `Qwen3-30B-A3B-Q4_K_M.gguf` |
+| Quantization | `Q4_K_M` (or `Q8_0`, etc.) |
+| Approximate size | ~18.6 GB |
+| Target RAM tier | Tier 1 (4–8 GB) · Tier 2 (8–16 GB) · Tier 3 (32 GB+ / GPU) · Embeddings |
+| Best at | coding, reasoning, multilingual chat, embeddings/search, vision… |
+| License | Apache-2.0, Llama community license, etc. |
+
+**How suggestions are handled:** the maintainer reviews every suggestion by hand. Before a model is added to `models-manifest.json` or to a drive, the maintainer checks its file size, its **SHA-256** against the Hugging Face LFS hash, and its **GGUF header** (the first four bytes must be `GGUF`). Then it is test-loaded with the bundled `llama.cpp`. A suggestion does not guarantee the model will be added. Please don't post download links outside Hugging Face.
 
 ## Integrity
 ```bash

@@ -1,0 +1,35 @@
+title: "[Model suggestion] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suggest a `.gguf` model for future offline drives. The maintainer verifies every addition (size, SHA-256 against the Hugging Face LFS hash, and the GGUF header) before it goes into `models-manifest.json`. Please link Hugging Face only.
+  - type: input
+    id: model
+    attributes: {label: Model name, placeholder: "Qwen3-30B-A3B"}
+    validations: {required: true}
+  - type: input
+    id: repo
+    attributes: {label: Hugging Face repo and file, placeholder: "unsloth/Qwen3-30B-A3B-GGUF / Qwen3-30B-A3B-Q4_K_M.gguf"}
+    validations: {required: true}
+  - type: input
+    id: quant
+    attributes: {label: Quantization, placeholder: "Q4_K_M"}
+    validations: {required: true}
+  - type: input
+    id: size
+    attributes: {label: Approximate file size, placeholder: "~18.6 GB"}
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Target RAM tier
+      options: ["Tier 1 (4-8 GB RAM, CPU-only)", "Tier 2 (8-16 GB RAM)", "Tier 3 (32 GB+ RAM / GPU)", "Embeddings"]
+    validations: {required: true}
+  - type: textarea
+    id: bestat
+    attributes: {label: What is it best at?, placeholder: "coding, reasoning, multilingual chat, embeddings/search, vision..."}
+    validations: {required: true}
+  - type: input
+    id: license
+    attributes: {label: License, placeholder: "Apache-2.0"}
