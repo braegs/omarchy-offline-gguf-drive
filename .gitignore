@@ -1,0 +1,6 @@
+*.gguf
+runtimes/
+omarchy/iso/*.iso
+logs/
+._*
+.DS_Store

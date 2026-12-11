@@ -1,2 +1,90 @@
-# omarchy-offline-gguf-drive
-Offline GGUF model drive: hardware-aware llama.cpp launchers (macOS/Linux/Windows), model manifest + downloaders, and an offline Omarchy boot/auto-start kit.
+# Omarchy Offline GGUF Drive
+
+A portable 1 TB drive with local AI models (`.gguf`), bundled `llama.cpp` runtimes for every common OS, and a hardware-aware launcher. **No internet is needed on the target computer.** The drive can also hold a bootable, offline [Omarchy](https://omarchy.org) Linux install.
+
+## Drive layout (GPT)
+
+| # | Name | Format | Size | Purpose |
+|---|------|--------|------|---------|
+| 1 | EFI | FAT32 | 210 MB | Standard EFI system partition |
+| 2 | **GGUF** | exFAT | 880 GB | Models, runtimes, launchers. Reads and writes on macOS, Windows, and Linux |
+| 3 | **OMARCHY** | exFAT (placeholder) | 120 GB | Space set aside for the bootable Omarchy install |
+
+```
+GGUF/
+├── launch.sh / launch.command    macOS + Linux launcher (launch.command = Finder double-click)
+├── launch.ps1 / launch.bat       Windows launcher (launch.bat = double-click)
+├── models/
+│   ├── tier1-4to8gb/             Qwen3-0.6B Q8_0, Qwen3-1.7B Q4_K_M, Qwen3-4B Q4_K_M
+│   ├── tier2-8to16gb/            Qwen3-8B, Qwen2.5-Coder-7B-Instruct, Qwen3-14B (Q4_K_M)
+│   ├── tier3-32gb-plus/          Qwen2.5-Coder-32B-Instruct Q4_K_M (+ Llama-3.3-70B via download-heavy-models.sh)
+│   └── embeddings/               nomic-embed-text-v1.5 Q8_0
+├── runtimes/                     llama.cpp b13171 prebuilt binaries
+│   ├── macos-arm64  macos-x64  linux-x64  linux-x64-vulkan  windows-x64  windows-x64-vulkan
+├── omarchy/                      Omarchy boot and auto-start kit, plus iso/omarchy-4.6.1-x86.iso
+├── models-manifest.json          URLs, sizes, and sha256 for every model
+├── download-models.sh            Top up models (internet needed on the prep machine only)
+├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B + Llama-3.3-70B
+├── download-omarchy-iso.sh       Get the latest official Omarchy ISO
+└── verify-models.sh              Offline integrity check (GGUF magic, size, and optional --sha)
+```
+
+## Quick start (offline)
+
+Once the server starts, open **http://127.0.0.1:8080**. That page is llama.cpp's built-in chat UI. It also serves an OpenAI-compatible API at `/v1`. The server listens on localhost only and runs with `--offline`.
+
+**macOS (Apple Silicon or Intel):** double-click `launch.command`, or run:
+```bash
+/Volumes/GGUF/launch.sh            # best general model for this Mac
+/Volumes/GGUF/launch.sh --code     # prefer the coder model
+/Volumes/GGUF/launch.sh --list     # show which models fit this machine
+```
+
+**Windows 10/11 x64:** double-click `launch.bat`, or run `powershell -ExecutionPolicy Bypass -File E:\launch.ps1 -Code`.
+The launcher uses the Vulkan build when it finds an NVIDIA or AMD GPU (2 GB VRAM or more) with a Vulkan driver. Otherwise it uses the CPU build.
+
+**Linux x86_64 (incl. Omarchy):** mount the drive, then run `bash /path/to/GGUF/launch.sh`.
+If the exFAT mount does not allow running programs, the launcher copies the runtime (~100 MB) to `~/.cache/gguf-drive/` once and runs it from there.
+
+### How the model is chosen
+- The launcher reads total RAM (and VRAM from `nvidia-smi`, `rocm-smi`, or sysfs; Apple Silicon uses unified memory).
+- Usable budget: 60% of RAM on machines with 8 GB or less, 70% up to 24 GB, and 75% above that. With a GPU, 90% of VRAM also counts.
+- A model fits when its file size plus 10% plus 1 GB for context is within the budget. The launcher picks the largest fitting model. General models come first; `--code` puts coder models first.
+- Rough results: **8 GB** → Qwen3-4B · **16 GB** → Qwen3-14B · **32 GB** → Qwen2.5-Coder-32B (with `--code`) · **64 GB** → Llama-3.3-70B, if you downloaded it.
+- Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--embed` (embeddings server), and `-- <extra llama-server args>`.
+
+## Omarchy (bootable, offline)
+
+Facts this plan relies on, checked against omarchy.org and the omacom/omarchy-iso README in December 2026:
+- The official x86_64 ISO (4.6.1, 6.4 GB) **bundles its full package mirror**, so it installs without internet. It can also **"Just try"** Omarchy live (press Space at boot).
+- The installer offers a **"Free space install"** that installs into unallocated space and leaves other partitions alone. That keeps the GGUF partition safe.
+- Secure Boot must be off. The disk is LUKS-encrypted, so use a wired or 2.4 GHz keyboard for the password prompt.
+- Apple Silicon Macs cannot boot this drive. They use the GGUF partition from macOS.
+
+### Build steps (one-time, on any x86_64 Linux machine, e.g. the Intel Mac mini running Omarchy)
+```bash
+cd /path/to/GGUF/omarchy
+sudo ./build-omarchy-partition.sh flash-usb  --usb /dev/sdY      # writes the bundled ISO (sha256 checked) to a SEPARATE 8 GB+ stick
+sudo ./build-omarchy-partition.sh free-space --device /dev/sdX   # deletes only the OMARCHY placeholder
+```
+(On a Mac, `omarchy/prepare-free-space-macos.sh` does the free-space step, and balenaEtcher can write the ISO.)
+
+1. Boot an x86_64 PC or Intel Mac from the stick with the GGUF drive plugged in. On Intel Macs, hold **Option** at power-on. T2 Macs also need external boot allowed in Startup Security Utility.
+2. Select the GGUF drive (Crucial X8, 1 TB), then **Free space install**.
+3. Boot the new Omarchy from the drive, then run:
+   ```bash
+   sudo /mnt/gguf/omarchy/build-omarchy-partition.sh make-portable   # adds EFI/BOOT/BOOTX64.EFI so the drive boots on other PCs
+   bash /mnt/gguf/omarchy/install-gguf-integration.sh               # auto-mount GGUF and auto-start llama-server
+   ```
+   (Before the integration is installed, mount the drive manually: `sudo mkdir -p /mnt/gguf && sudo mount -o uid=$(id -u),gid=$(id -g) LABEL=GGUF /mnt/gguf`.)
+
+The integration also works on an Omarchy install that already exists (for example the Mac mini's internal disk). Run `install-gguf-integration.sh` there and the drive auto-mounts at `/mnt/gguf` when plugged in (udev rule + `mnt-gguf.mount`). `gguf-llama.service` (systemd user unit) then runs `launch.sh`, which picks the model for that machine's hardware. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
+
+**Limits:** Omarchy installs hardware-specific packages for the machine it was installed on. It usually boots on other x86_64 hardware, but some GPUs (especially NVIDIA) may need extra drivers that are not set up for that machine. TPM auto-unlock is tied to the install machine; other machines ask for the LUKS password.
+
+## Integrity
+```bash
+./verify-models.sh          # magic bytes + sizes (fast)
+./verify-models.sh --sha    # full sha256 against Hugging Face LFS hashes (slow)
+```
+Always eject the drive before unplugging. exFAT has no journal.
