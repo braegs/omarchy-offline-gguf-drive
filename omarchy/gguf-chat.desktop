@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Local AI (GGUF drive)
+Comment=Open the offline llama.cpp chat UI
+Exec=xdg-open http://127.0.0.1:8080
+Icon=utilities-terminal
+Type=Application
+Categories=Utility;

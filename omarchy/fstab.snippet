@@ -1,0 +1,2 @@
+# Alternative to mnt-gguf.mount: add this line to /etc/fstab (replace 1000 with your uid/gid from `id`)
+LABEL=GGUF  /mnt/gguf  exfat  uid=1000,gid=1000,fmask=0022,dmask=0022,nofail,noatime,x-systemd.device-timeout=5s  0 0
