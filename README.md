@@ -17,6 +17,29 @@ It is **not** a hosted service and does not phone home. Model files are not stor
 
 > **Repository policy:** this repo is maintained by its owner and is effectively read-only for the public. Model suggestions are welcome through the process below. Pull requests and code changes from others are not accepted.
 
+## Get the kit and build your own offline drive
+
+**Anyone can download this repo:** run `git clone https://github.com/braegs/omarchy-offline-gguf-drive.git`, or click GitHub's **Code → Download ZIP** button.
+
+> **What GitHub hosts:** only the lightweight **setup kit**, which is well under 1 MB of launchers, the model manifest, downloader/verifier scripts, and Omarchy integration files.
+> It does **not** include the `.gguf` models (~23 GB for the core set, ~40 GB with the 32B coder, ~85 GB with every heavy model), the `llama.cpp` binaries (~700 MB unpacked), or the 6.4 GB Omarchy ISO. GitHub doesn't host multi-gigabyte binary files in a repository, so you download those yourself in one step from their official public sources.
+
+### Build steps
+1. **Prepare a USB drive.** Format it as **exFAT** (a GPT partition named `GGUF` is recommended), so macOS, Windows, and Linux can all read and write it. For the optional bootable Omarchy partition, leave ~120 GB unallocated or as a separate placeholder partition (see *Omarchy* below).
+2. **Copy the setup kit to the root of the drive.** Clone it there, or extract the ZIP's contents so that `launch.sh`, `models-manifest.json`, etc. sit at the top level of the drive.
+3. **One-time online setup:** while connected to the internet, run these from the drive (macOS/Linux terminal; on Windows use Git Bash or WSL). They need `bash`, `curl`, and `python3`.
+   ```bash
+   cd /Volumes/GGUF                 # or wherever the drive is mounted
+   ./download-runtimes.sh           # llama.cpp prebuilt binaries (official ggml-org/llama.cpp release) -> runtimes/
+   ./download-models.sh             # core .gguf models (tiers 1-2 + embeddings) from Hugging Face -> models/
+   ./download-heavy-models.sh       # optional: Qwen2.5-Coder-32B (~19.9 GB) + Llama-3.3-70B (~42.5 GB)
+   ./download-omarchy-iso.sh        # optional: official Omarchy x86_64 ISO (~6.4 GB) + sha256 -> omarchy/iso/
+   ./verify-models.sh               # checks GGUF header + size of every model (add --sha for full SHA-256)
+   ```
+   If you get `Permission denied`, run `chmod +x *.sh omarchy/*.sh` once, or start each script with `bash`, e.g. `bash download-models.sh`. ZIP downloads don't keep the executable flag.
+   Every download is saved straight to the drive (none of it lands on your computer's internal disk), and model/ISO downloads pick up where they left off if interrupted.
+4. **Done. From now on the drive works 100% offline.** Plug it into any supported computer and run `launch.sh`, `launch.command`, or `launch.bat` (see *Quick start*). After the one-time setup, nothing connects to the internet.
+
 ## Drive layout (GPT)
 
 | # | Name | Format | Size | Purpose |
@@ -40,6 +63,7 @@ GGUF/
 ├── models-manifest.json          URLs, sizes, and sha256 for every model
 ├── download-models.sh            Top up models (internet needed on the prep machine only)
 ├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B + Llama-3.3-70B
+├── download-runtimes.sh          Get the llama.cpp prebuilt binaries into runtimes/
 ├── download-omarchy-iso.sh       Get the latest official Omarchy ISO
 └── verify-models.sh              Offline integrity check (GGUF magic, size, and optional --sha)
 ```
