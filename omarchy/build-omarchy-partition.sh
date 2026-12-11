@@ -4,7 +4,7 @@
 # Omarchy x86_64 ISO bundles its whole package mirror, and a copy of the ISO
 # is kept on the GGUF partition in omarchy/iso/.
 #
-# Steps (run as root on any x86_64 Linux, e.g. the Omarchy Mac mini):
+# Steps (run as root on any x86_64 Linux machine):
 #   1) sudo ./build-omarchy-partition.sh flash-usb  --usb /dev/sdY       # write the ISO to a SEPARATE >=8 GB USB stick
 #   2) sudo ./build-omarchy-partition.sh free-space --device /dev/sdX    # delete the OMARCHY placeholder -> free space
 #   3) Boot the stick on an x86_64 PC/Intel Mac with the GGUF drive attached (Secure Boot off),

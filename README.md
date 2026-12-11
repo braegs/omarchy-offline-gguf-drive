@@ -1,6 +1,8 @@
 # Omarchy Offline GGUF Drive
 
-A portable 1 TB drive with local AI models (`.gguf`), bundled `llama.cpp` runtimes for every common OS, and a hardware-aware launcher. **No internet is needed on the target computer.** The drive can also hold a bootable, offline [Omarchy](https://omarchy.org) Linux install.
+A portable external USB drive with local AI models (`.gguf`), bundled `llama.cpp` runtimes for every common OS, and a hardware-aware launcher. **No internet is needed on the target computer.** The drive can also hold a bootable, offline [Omarchy](https://omarchy.org) Linux install.
+
+Maintained by **Joshua Smith** · GitHub [@braegs](https://github.com/braegs) · X [@WILAFmedia](https://x.com/WILAFmedia). Follow on X for updates.
 
 ## Intended use
 
@@ -20,8 +22,8 @@ It is **not** a hosted service and does not phone home. Model files are not stor
 | # | Name | Format | Size | Purpose |
 |---|------|--------|------|---------|
 | 1 | EFI | FAT32 | 210 MB | Standard EFI system partition |
-| 2 | **GGUF** | exFAT | 880 GB | Models, runtimes, launchers. Reads and writes on macOS, Windows, and Linux |
-| 3 | **OMARCHY** | exFAT (placeholder) | 120 GB | Space set aside for the bootable Omarchy install |
+| 2 | **GGUF** | exFAT | most of the drive (e.g. 880 GB on a 1 TB drive) | Models, runtimes, launchers. Reads and writes on macOS, Windows, and Linux |
+| 3 | **OMARCHY** | exFAT (placeholder) | ~120 GB | Space set aside for the bootable Omarchy install |
 
 ```
 GGUF/
@@ -74,7 +76,7 @@ Facts this plan relies on, checked against omarchy.org and the omacom/omarchy-is
 - Secure Boot must be off. The disk is LUKS-encrypted, so use a wired or 2.4 GHz keyboard for the password prompt.
 - Apple Silicon Macs cannot boot this drive. They use the GGUF partition from macOS.
 
-### Build steps (one-time, on any x86_64 Linux machine, e.g. the Intel Mac mini running Omarchy)
+### Build steps (one-time, on any x86_64 Linux machine)
 ```bash
 cd /path/to/GGUF/omarchy
 sudo ./build-omarchy-partition.sh flash-usb  --usb /dev/sdY      # writes the bundled ISO (sha256 checked) to a SEPARATE 8 GB+ stick
@@ -83,7 +85,7 @@ sudo ./build-omarchy-partition.sh free-space --device /dev/sdX   # deletes only 
 (On a Mac, `omarchy/prepare-free-space-macos.sh` does the free-space step, and balenaEtcher can write the ISO.)
 
 1. Boot an x86_64 PC or Intel Mac from the stick with the GGUF drive plugged in. On Intel Macs, hold **Option** at power-on. T2 Macs also need external boot allowed in Startup Security Utility.
-2. Select the GGUF drive (Crucial X8, 1 TB), then **Free space install**.
+2. Select the external drive that holds the `GGUF` partition, then **Free space install**.
 3. Boot the new Omarchy from the drive, then run:
    ```bash
    sudo /mnt/gguf/omarchy/build-omarchy-partition.sh make-portable   # adds EFI/BOOT/BOOTX64.EFI so the drive boots on other PCs
@@ -91,9 +93,48 @@ sudo ./build-omarchy-partition.sh free-space --device /dev/sdX   # deletes only 
    ```
    (Before the integration is installed, mount the drive manually: `sudo mkdir -p /mnt/gguf && sudo mount -o uid=$(id -u),gid=$(id -g) LABEL=GGUF /mnt/gguf`.)
 
-The integration also works on an Omarchy install that already exists (for example the Mac mini's internal disk). Run `install-gguf-integration.sh` there and the drive auto-mounts at `/mnt/gguf` when plugged in (udev rule + `mnt-gguf.mount`). `gguf-llama.service` (systemd user unit) then runs `launch.sh`, which picks the model for that machine's hardware. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
+The integration also works on an Omarchy install that already exists (for example on a computer's internal disk). Run `install-gguf-integration.sh` there and the drive auto-mounts at `/mnt/gguf` when plugged in (udev rule + `mnt-gguf.mount`). `gguf-llama.service` (systemd user unit) then runs `launch.sh`, which picks the model for that machine's hardware. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
 
 **Limits:** Omarchy installs hardware-specific packages for the machine it was installed on. It usually boots on other x86_64 hardware, but some GPUs (especially NVIDIA) may need extra drivers that are not set up for that machine. TPM auto-unlock is tied to the install machine; other machines ask for the LUKS password.
+
+## Adding more models and non-GGUF resources
+
+### Adding more `.gguf` models
+Put the file in the folder for the machine size it's meant for:
+
+| Folder | For |
+|---|---|
+| `models/tier1-4to8gb/` | Small models for 4–8 GB RAM / CPU-only machines |
+| `models/tier2-8to16gb/` | Mid-size models for 8–16 GB RAM |
+| `models/tier3-32gb-plus/` | Large models for 32 GB+ RAM or GPU workstations |
+| `models/embeddings/` | Embedding models (used with `--embed`) |
+
+**You don't need to edit any config.** Each time `launch.sh` / `launch.ps1` starts, it scans everything under `models/`. It picks a model by **file size** against the machine's RAM/VRAM, and by **file name** when you use `--code` (any name containing `coder` counts). A model you add shows up in `./launch.sh --list` right away, and you can choose it with `--model <part-of-name>`.
+
+To keep big downloads off your laptop's internal disk, change into the folder **on the drive** and download there:
+
+```bash
+cd /Volumes/GGUF/models/tier2-8to16gb        # macOS (Linux: e.g. /mnt/gguf/models/...)
+curl -L -C - -O "https://huggingface.co/<owner>/<repo>/resolve/main/<file>.gguf"
+head -c 4 <file>.gguf; echo                   # should print: GGUF
+```
+On Windows (PowerShell): `cd E:\models\tier2-8to16gb; curl.exe -L -C - -O "<url>"`.
+To have `download-models.sh` and `verify-models.sh` track a model, add it to `models-manifest.json` with its size and SHA-256.
+
+### Adding non-GGUF models and other offline resources
+Safetensors checkpoints, Whisper/voice models, image models, datasets, documentation, offline installers, and so on go in **your own top-level folders** at the root of the `GGUF` partition. For example:
+
+```
+GGUF/
+├── other-models/      (safetensors, whisper, stable-diffusion, …)
+├── resources/         (datasets, PDFs/docs, offline installers, …)
+├── models/            ← leave as is (launcher scans this)
+├── runtimes/          ← leave as is
+├── omarchy/           ← leave as is
+└── launch.sh / launch.ps1 / launch.bat / launch.command   ← leave as is
+```
+
+The launcher only looks in `models/` and `runtimes/`, so anything outside **`models/`, `runtimes/`, and `omarchy/`** can't affect it. The partition is exFAT, so those folders read and write normally on macOS, Windows, and Linux. Leave `models/`, `runtimes/`, `omarchy/`, and the root `launch.*` files where they are. Don't put non-GGUF files inside `models/`.
 
 ## Suggesting models for future offline drives
 
@@ -121,3 +162,11 @@ Please include:
 ./verify-models.sh --sha    # full sha256 against Hugging Face LFS hashes (slow)
 ```
 Always eject the drive before unplugging. exFAT has no journal.
+
+## Maintainer and follow
+
+- **Joshua Smith**
+- GitHub: [github.com/braegs](https://github.com/braegs)
+- X: [@WILAFmedia](https://x.com/WILAFmedia). **Follow on X** for updates, new offline drive builds, and other projects.
+
+Suggestions for models to include go through [Discussions → Ideas](https://github.com/braegs/omarchy-offline-gguf-drive/discussions/new?category=ideas).

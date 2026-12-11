@@ -63,4 +63,4 @@ $Bin = Join-Path $RtDir "llama-server.exe"
 "Model:   $($Chosen.FullName.Substring($Drive.Length+1)) ($([math]::Round($Chosen.Length/1MB)) MB), ctx $Ctx"
 "Open:    http://127.0.0.1:$Port"
 if ($DryRun) { "DRY RUN: $Bin $($SrvArgs -join ' ')"; exit 0 }
-& $Bin @Args
+& $Bin @SrvArgs
