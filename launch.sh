@@ -5,13 +5,15 @@
 # Zero network access: binds to localhost and passes --offline.
 set -u
 DRIVE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=8080; HOST=127.0.0.1; PREFER=general; MODEL_OVERRIDE=""; CTX=""; DRY=0; CPU_ONLY=0; LIST=0; EMBED=0; EXTRA=()
+PORT=8080; HOST=127.0.0.1; PREFER=general; MODEL_OVERRIDE=""; CTX=""; DRY=0; CPU_ONLY=0; LIST=0; EMBED=0; VISION=0; VISION_NAME=""; MMPROJ=""; EXTRA=()
 
 usage() { cat <<U
 Usage: ./launch.sh [options] [-- extra llama-server args]
   --code            prefer coder models (Qwen2.5-Coder)
   --model NAME      use a specific model (path, file name, or substring)
   --embed           serve the embeddings model (nomic-embed) instead of a chat model
+  --vision [NAME]   serve a vision model from models/vision/<model>/ with its mmproj file
+                    (images in the web UI / API); NAME picks a specific folder
   --ctx N           context size (default: auto by RAM)
   --port N          port (default 8080)
   --cpu             force CPU only (no GPU offload)
@@ -22,6 +24,7 @@ U
 while [ $# -gt 0 ]; do
   case "$1" in
     --code) PREFER=code;; --model) MODEL_OVERRIDE="$2"; shift;; --embed) EMBED=1;;
+    --vision) VISION=1; case "${2:-}" in ""|-*) ;; *) VISION_NAME="$2"; shift;; esac;;
     --ctx) CTX="$2"; shift;; --port) PORT="$2"; shift;; --cpu) CPU_ONLY=1;;
     --list) LIST=1;; --dry-run) DRY=1;; -h|--help) usage; exit 0;;
     --) shift; EXTRA=("$@"); break;; *) echo "Unknown option: $1"; usage; exit 1;;
@@ -74,12 +77,30 @@ GPUBUDGET=$(( VRAM * 90 / 100 ))
 need() { echo $(( $1 * 110 / 100 + GB )); }   # weights + ~10% + 1 GB KV/context
 
 list_models() { find "$DRIVE/models" -type f -name '*.gguf' ! -name '._*' 2>/dev/null | sort; }
+# Chat candidates: everything except embeddings, vision models, and mmproj projector files
+chat_models() { list_models | grep -v '/embeddings/' | grep -v '/vision/' | grep -iv '/mmproj[^/]*$'; }
+is_mmproj() { basename "$1" | grep -qi '^mmproj'; }
+# For a vision folder: print the main model (largest non-mmproj .gguf) and its mmproj file
+vision_pair() {
+  vm=""; vms=0; vp=""
+  for f in "$1"/*.gguf; do
+    [ -f "$f" ] || continue
+    case "$(basename "$f")" in ._*) continue;; esac
+    if is_mmproj "$f"; then vp="$f"; else fs=$(fsize "$f"); [ "$fs" -gt "$vms" ] && { vm="$f"; vms=$fs; }; fi
+  done
+}
 
 if [ "$LIST" = 1 ]; then
   echo "Host: $OS $ARCH | RAM $RAMGB GB | GPU $GPU VRAM $(( VRAM / GB )) GB | RAM budget $(( BUDGET / GB )) GB | runtime $RT"
+  echo "  fits  size      kind    file"
   list_models | while read -r m; do s=$(fsize "$m"); n=$(need "$s")
     fit=no; { [ "$n" -le "$BUDGET" ] || [ "$n" -le "$GPUBUDGET" ]; } && fit=yes
-    printf '  %-4s %6s GB  %s\n' "$fit" "$(awk -v s="$s" 'BEGIN{printf "%.1f", s/1073741824}')" "${m#$DRIVE/}"; done
+    kind=chat
+    case "$m" in */embeddings/*) kind=embed;; */vision/*) kind=vision;; esac
+    echo "$m" | grep -qi coder && kind=code
+    is_mmproj "$m" && { kind=mmproj; fit=-; }
+    printf '  %-4s %6s GB  %-7s %s\n' "$fit" "$(awk -v s="$s" 'BEGIN{printf "%.1f", s/1073741824}')" "$kind" "${m#$DRIVE/}"; done
+  echo "  (vision + mmproj files are only used with --vision; embeddings only with --embed)"
   exit 0
 fi
 
@@ -87,13 +108,29 @@ fi
 MODEL=""
 if [ -n "$MODEL_OVERRIDE" ]; then
   if [ -f "$MODEL_OVERRIDE" ]; then MODEL="$MODEL_OVERRIDE"
-  else MODEL=$(list_models | grep -i -- "$MODEL_OVERRIDE" | head -1); fi
+  else MODEL=$(list_models | grep -iv '/mmproj[^/]*$' | grep -i -- "$MODEL_OVERRIDE" | head -1); fi
   [ -z "$MODEL" ] && { echo "No model matches '$MODEL_OVERRIDE'. Try --list."; exit 1; }
+  is_mmproj "$MODEL" && { echo "$MODEL is a vision projector (mmproj), not a model. Use --vision."; exit 1; }
+  case "$MODEL" in */vision/*) vision_pair "$(dirname "$MODEL")"; MMPROJ="$vp";; esac
+elif [ "$VISION" = 1 ]; then
+  best=""; bestsize=0; small=""; smallsize=0; bestp=""; smallp=""
+  for d in "$DRIVE"/models/vision/*/; do
+    [ -d "$d" ] || continue; d="${d%/}"
+    [ -n "$VISION_NAME" ] && ! basename "$d" | grep -qi -- "$VISION_NAME" && continue
+    vision_pair "$d"; [ -n "$vm" ] && [ -n "$vp" ] || continue
+    tot=$(( vms + $(fsize "$vp") )); n=$(need "$tot")
+    { [ "$smallsize" = 0 ] || [ "$tot" -lt "$smallsize" ]; } && { small=$vm; smallp=$vp; smallsize=$tot; }
+    { [ "$n" -le "$BUDGET" ] || [ "$n" -le "$GPUBUDGET" ]; } || continue
+    [ "$tot" -gt "$bestsize" ] && { best=$vm; bestp=$vp; bestsize=$tot; }
+  done
+  if [ -n "$best" ]; then MODEL=$best; MMPROJ=$bestp
+  else MODEL=$small; MMPROJ=$smallp; [ -n "$small" ] && echo "Note: no vision model fits the memory budget comfortably; using the smallest one (may be slow / swap)."; fi
+  [ -z "$MODEL" ] && { echo "No vision model + mmproj pair found under $DRIVE/models/vision/<name>/"; exit 1; }
 elif [ "$EMBED" = 1 ]; then
   MODEL=$(list_models | grep -i '/embeddings/' | head -1)
 else
   best=""; bestsize=0; fb=""; fbsize=0
-  for m in $(list_models | grep -v '/embeddings/' | tr '\n' ' '); do
+  for m in $(chat_models | tr '\n' ' '); do
     s=$(fsize "$m"); n=$(need "$s")
     { [ "$n" -le "$BUDGET" ] || [ "$n" -le "$GPUBUDGET" ]; } || continue
     iscode=0; echo "$m" | grep -qi coder && iscode=1
@@ -105,7 +142,7 @@ else
   done
   MODEL=${best:-$fb}
   if [ -z "$MODEL" ]; then  # nothing "fits": take the smallest chat model
-    MODEL=$(for m in $(list_models | grep -v '/embeddings/'); do echo "$(fsize "$m") $m"; done | sort -n | head -1 | cut -d' ' -f2-)
+    MODEL=$(for m in $(chat_models); do echo "$(fsize "$m") $m"; done | sort -n | head -1 | cut -d' ' -f2-)
   fi
 fi
 [ -z "$MODEL" ] && { echo "No .gguf models found under $DRIVE/models"; exit 1; }
@@ -117,6 +154,7 @@ fi
 ARGS=(-m "$MODEL" --host "$HOST" --port "$PORT" -c "$CTX" --offline --jinja)
 [ "$CPU_ONLY" = 1 ] && ARGS+=(-ngl 0)
 [ "$EMBED" = 1 ] && ARGS+=(--embedding)
+[ -n "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
 [ ${#EXTRA[@]} -gt 0 ] && ARGS+=("${EXTRA[@]}")
 
 # ---- make sure the runtime can execute (exFAT may be mounted noexec / without exec bits) ----
@@ -134,6 +172,7 @@ export DYLD_LIBRARY_PATH="$RTDIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 echo "Host:    $OS $ARCH, RAM ${RAMGB} GB, GPU: $GPU ($(( VRAM / GB )) GB VRAM)"
 echo "Runtime: $RT"
 echo "Model:   ${MODEL#$DRIVE/} ($(( MSIZE / 1048576 )) MB), ctx $CTX"
+[ -n "$MMPROJ" ] && echo "Vision:  ${MMPROJ#$DRIVE/} (attach images in the web UI or via the API)"
 echo "Open:    http://$HOST:$PORT   (built-in web chat UI + OpenAI-compatible API at /v1)"
 if [ "$DRY" = 1 ]; then echo "DRY RUN: $BIN ${ARGS[*]}"; exit 0; fi
 exec "$BIN" "${ARGS[@]}"
