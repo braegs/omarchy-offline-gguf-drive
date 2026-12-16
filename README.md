@@ -32,7 +32,8 @@ It is **not** a hosted service and does not phone home. Model files are not stor
    cd /Volumes/GGUF                 # or wherever the drive is mounted
    ./download-runtimes.sh           # llama.cpp prebuilt binaries (official ggml-org/llama.cpp release) -> runtimes/
    ./download-models.sh             # core .gguf models (tiers 1-2 + embeddings) from Hugging Face -> models/
-   ./download-heavy-models.sh       # optional: Qwen2.5-Coder-32B (~19.9 GB) + Llama-3.3-70B (~42.5 GB)
+   ./download-models.sh --extra --vision --whisper   # optional: Gemma-3-12B, Qwen2.5-VL-7B vision (+mmproj), Whisper speech models
+   ./download-heavy-models.sh       # optional: Qwen2.5-Coder-32B (~19.9 GB), Qwen3-30B-A3B (~18.6 GB), Llama-3.3-70B (~42.5 GB)
    ./download-omarchy-iso.sh        # optional: official Omarchy x86_64 ISO (~6.4 GB) + sha256 -> omarchy/iso/
    ./verify-models.sh               # checks GGUF header + size of every model (add --sha for full SHA-256)
    ```
@@ -54,18 +55,22 @@ GGUF/
 ├── launch.ps1 / launch.bat       Windows launcher (launch.bat = double-click)
 ├── models/
 │   ├── tier1-4to8gb/             Qwen3-0.6B Q8_0, Qwen3-1.7B Q4_K_M, Qwen3-4B Q4_K_M
-│   ├── tier2-8to16gb/            Qwen3-8B, Qwen2.5-Coder-7B-Instruct, Qwen3-14B (Q4_K_M)
-│   ├── tier3-32gb-plus/          Qwen2.5-Coder-32B-Instruct Q4_K_M (+ Llama-3.3-70B via download-heavy-models.sh)
-│   └── embeddings/               nomic-embed-text-v1.5 Q8_0
+│   ├── tier2-8to16gb/            Qwen3-8B, Qwen2.5-Coder-7B-Instruct, Qwen3-14B, Gemma-3-12B-it (Q4_K_M)
+│   ├── tier3-32gb-plus/          Qwen2.5-Coder-32B-Instruct, Qwen3-30B-A3B (MoE), Llama-3.3-70B-Instruct (Q4_K_M)
+│   ├── embeddings/               nomic-embed-text-v1.5 Q8_0
+│   └── vision/
+│       └── Qwen2.5-VL-7B-Instruct/   Q4_K_M model + mmproj (Q8_0) projector, used only with --vision
+├── other-models/
+│   └── whisper/                  whisper.cpp speech-to-text: ggml-base.en, ggml-large-v3-turbo (see README.txt)
 ├── runtimes/                     llama.cpp b13171 prebuilt binaries
 │   ├── macos-arm64  macos-x64  linux-x64  linux-x64-vulkan  windows-x64  windows-x64-vulkan
 ├── omarchy/                      Omarchy boot and auto-start kit, plus iso/omarchy-4.6.1-x86.iso
 ├── models-manifest.json          URLs, sizes, and sha256 for every model
 ├── download-models.sh            Top up models (internet needed on the prep machine only)
-├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B + Llama-3.3-70B
+├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B, Qwen3-30B-A3B, Llama-3.3-70B
 ├── download-runtimes.sh          Get the llama.cpp prebuilt binaries into runtimes/
 ├── download-omarchy-iso.sh       Get the latest official Omarchy ISO
-└── verify-models.sh              Offline integrity check (GGUF magic, size, and optional --sha)
+└── verify-models.sh              Offline integrity check (GGUF magic, size, and optional --sha; includes whisper files)
 ```
 
 ## Quick start (offline)
@@ -77,6 +82,7 @@ Once the server starts, open **http://127.0.0.1:8080**. That page is llama.cpp's
 /Volumes/GGUF/launch.sh            # best general model for this Mac
 /Volumes/GGUF/launch.sh --code     # prefer the coder model
 /Volumes/GGUF/launch.sh --list     # show which models fit this machine
+/Volumes/GGUF/launch.sh --vision   # vision model + mmproj: attach images in the web UI
 ```
 
 **Windows 10/11 x64:** double-click `launch.bat`, or run `powershell -ExecutionPolicy Bypass -File E:\launch.ps1 -Code`.
@@ -89,8 +95,11 @@ If the exFAT mount does not allow running programs, the launcher copies the runt
 - The launcher reads total RAM (and VRAM from `nvidia-smi`, `rocm-smi`, or sysfs; Apple Silicon uses unified memory).
 - Usable budget: 60% of RAM on machines with 8 GB or less, 70% up to 24 GB, and 75% above that. With a GPU, 90% of VRAM also counts.
 - A model fits when its file size plus 10% plus 1 GB for context is within the budget. The launcher picks the largest fitting model. General models come first; `--code` puts coder models first.
-- Rough results: **8 GB** → Qwen3-4B · **16 GB** → Qwen3-14B · **32 GB** → Qwen2.5-Coder-32B (with `--code`) · **64 GB** → Llama-3.3-70B, if you downloaded it.
-- Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--embed` (embeddings server), and `-- <extra llama-server args>`.
+- Rough results: **8 GB** → Qwen3-4B · **16 GB** → Qwen3-14B · **32 GB** → Qwen3-30B-A3B (general) or Qwen2.5-Coder-32B (with `--code`) · **64 GB** → Llama-3.3-70B, if you downloaded it.
+- **Never auto-picked as chat models:** `models/embeddings/` (use `--embed`), `models/vision/` and any `mmproj*.gguf` projector (use `--vision`), and anything outside `models/` (e.g. `other-models/whisper/`).
+- **Vision:** `--vision` picks the largest `models/vision/<name>/` folder that fits and runs it as `-m <model> --mmproj <mmproj file>`. `--vision Qwen2.5-VL` picks a folder by name, and `--model Qwen2.5-VL` also adds the matching mmproj automatically. Windows: `-Vision` / `-VisionName`. To add another vision model, make a new `models/vision/<name>/` folder holding the model `.gguf` plus its `mmproj*.gguf`.
+- **Speech-to-text:** the Whisper files in `other-models/whisper/` run with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` / `whisper-server`), not with `llama-server`. See `other-models/whisper/README.txt`.
+- Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--embed` (embeddings server), `--vision [name]`, and `-- <extra llama-server args>`.
 
 ## Omarchy (bootable, offline)
 

@@ -4,3 +4,4 @@ omarchy/iso/*.iso
 logs/
 ._*
 .DS_Store
+other-models/**/*.bin
