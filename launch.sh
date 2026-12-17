@@ -5,7 +5,7 @@
 # Zero network access: binds to localhost and passes --offline.
 set -u
 DRIVE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=8080; HOST=127.0.0.1; PREFER=general; MODEL_OVERRIDE=""; CTX=""; DRY=0; CPU_ONLY=0; LIST=0; EMBED=0; VISION=0; VISION_NAME=""; MMPROJ=""; EXTRA=()
+PORT=8080; HOST=127.0.0.1; PREFER=general; MODEL_OVERRIDE=""; CTX=""; DRY=0; CPU_ONLY=0; LIST=0; EMBED=0; BG=0; STOP=0; STATUS=0; VISION=0; VISION_NAME=""; MMPROJ=""; EXTRA=()
 
 usage() { cat <<U
 Usage: ./launch.sh [options] [-- extra llama-server args]
@@ -19,6 +19,10 @@ Usage: ./launch.sh [options] [-- extra llama-server args]
   --cpu             force CPU only (no GPU offload)
   --list            list models and which ones fit this machine
   --dry-run         show what would run, but do not start
+  --bg              start in the background (keeps running after the terminal closes);
+                    log + PID live in ~/.local/state/gguf-drive/
+  --stop            stop the background server started with --bg
+  --status          show whether the background server is running
 U
 }
 while [ $# -gt 0 ]; do
@@ -26,10 +30,30 @@ while [ $# -gt 0 ]; do
     --code) PREFER=code;; --model) MODEL_OVERRIDE="$2"; shift;; --embed) EMBED=1;;
     --vision) VISION=1; case "${2:-}" in ""|-*) ;; *) VISION_NAME="$2"; shift;; esac;;
     --ctx) CTX="$2"; shift;; --port) PORT="$2"; shift;; --cpu) CPU_ONLY=1;;
-    --list) LIST=1;; --dry-run) DRY=1;; -h|--help) usage; exit 0;;
+    --list) LIST=1;; --dry-run) DRY=1;; --bg) BG=1;; --stop) STOP=1;; --status) STATUS=1;; -h|--help) usage; exit 0;;
     --) shift; EXTRA=("$@"); break;; *) echo "Unknown option: $1"; usage; exit 1;;
   esac; shift
 done
+
+# ---- background-server control (--stop / --status) ----
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/gguf-drive"; PIDF="$STATE/server.pid"; LOGF="$STATE/server.log"
+bg_pid() {  # prints the PID only if it is still a live llama-server we started
+  [ -f "$PIDF" ] || return 1
+  local p; p=$(cat "$PIDF" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+  case "$(ps -p "$p" -o args= 2>/dev/null)" in *llama-server*) echo "$p";; *) return 1;; esac
+}
+if [ "$STATUS" = 1 ]; then
+  if p=$(bg_pid); then echo "Running in the background (PID $p). Log: $LOGF"; exit 0
+  else echo "No background server running."; exit 1; fi
+fi
+if [ "$STOP" = 1 ]; then
+  if p=$(bg_pid); then
+    kill "$p" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 1; done
+    kill -0 "$p" 2>/dev/null && { echo "Still running after 10 s; forcing it to stop."; kill -9 "$p" 2>/dev/null; }
+    rm -f "$PIDF"; echo "Stopped."; exit 0
+  else rm -f "$PIDF"; echo "No background server was running (a foreground server stops with Ctrl+C)."; exit 0; fi
+fi
 
 fsize() { stat -f%z "$1" 2>/dev/null || stat -c%s "$1" 2>/dev/null || wc -c <"$1"; }
 GB=1073741824
@@ -152,6 +176,8 @@ if [ -z "$CTX" ]; then
   if [ "$RAMGB" -le 8 ]; then CTX=4096; elif [ "$RAMGB" -lt 24 ]; then CTX=8192; else CTX=16384; fi
 fi
 ARGS=(-m "$MODEL" --host "$HOST" --port "$PORT" -c "$CTX" --offline --jinja)
+# 8 GB machines: one request slot keeps the KV cache small (the default of 4 slots can use several GB more).
+if [ "$RAMGB" -le 8 ]; then case " ${EXTRA[*]:-} " in *" -np "*|*" --parallel "*) ;; *) ARGS+=(-np 1);; esac; fi
 [ "$CPU_ONLY" = 1 ] && ARGS+=(-ngl 0)
 [ "$EMBED" = 1 ] && ARGS+=(--embedding)
 [ -n "$MMPROJ" ] && ARGS+=(--mmproj "$MMPROJ")
@@ -171,8 +197,27 @@ export DYLD_LIBRARY_PATH="$RTDIR${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 
 echo "Host:    $OS $ARCH, RAM ${RAMGB} GB, GPU: $GPU ($(( VRAM / GB )) GB VRAM)"
 echo "Runtime: $RT"
+if [ "$OS" = Linux ] && [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo; then
+  echo "CPU:     no AVX2 (older Intel/AMD) - the runtime auto-selects a compatible CPU build; expect slower speed."
+fi
 echo "Model:   ${MODEL#$DRIVE/} ($(( MSIZE / 1048576 )) MB), ctx $CTX"
 [ -n "$MMPROJ" ] && echo "Vision:  ${MMPROJ#$DRIVE/} (attach images in the web UI or via the API)"
 echo "Open:    http://$HOST:$PORT   (built-in web chat UI + OpenAI-compatible API at /v1)"
 if [ "$DRY" = 1 ]; then echo "DRY RUN: $BIN ${ARGS[*]}"; exit 0; fi
+# ---- refuse to start twice on the same port ----
+if (exec 3<>"/dev/tcp/$HOST/$PORT") 2>/dev/null; then
+  echo "Port $PORT is already in use (a server may already be running; stop it with: $0 --stop, or pick another port with --port N)."; exit 1
+fi
+
+if [ "$BG" = 1 ]; then
+  mkdir -p "$STATE"
+  nohup "$BIN" "${ARGS[@]}" >"$LOGF" 2>&1 </dev/null &
+  echo $! >"$PIDF"; disown 2>/dev/null || true
+  for _ in $(seq 1 90); do
+    if ! kill -0 "$(cat "$PIDF")" 2>/dev/null; then echo "Server exited early. Last log lines:"; tail -n 15 "$LOGF"; rm -f "$PIDF"; exit 1; fi
+    (exec 3<>"/dev/tcp/$HOST/$PORT") 2>/dev/null && { echo "Started in the background (PID $(cat "$PIDF")) -> http://$HOST:$PORT"; echo "Log: $LOGF   Stop: $0 --stop"; exit 0; }
+    sleep 1
+  done
+  echo "Still loading after 90 s (large models take longer). Check: $0 --status, log: $LOGF"; exit 0
+fi
 exec "$BIN" "${ARGS[@]}"

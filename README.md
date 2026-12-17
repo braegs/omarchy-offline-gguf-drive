@@ -88,7 +88,7 @@ Once the server starts, open **http://127.0.0.1:8080**. That page is llama.cpp's
 **Windows 10/11 x64:** double-click `launch.bat`, or run `powershell -ExecutionPolicy Bypass -File E:\launch.ps1 -Code`.
 The launcher uses the Vulkan build when it finds an NVIDIA or AMD GPU (2 GB VRAM or more) with a Vulkan driver. Otherwise it uses the CPU build.
 
-**Linux x86_64 (incl. Omarchy):** mount the drive, then run `bash /path/to/GGUF/launch.sh`.
+**Linux x86_64 (incl. Omarchy):** mount the drive, then run `bash /path/to/GGUF/launch.sh`. Add `--bg` to keep the server running in the background after the terminal closes (`--status` and `--stop` manage it).
 If the exFAT mount does not allow running programs, the launcher copies the runtime (~100 MB) to `~/.cache/gguf-drive/` once and runs it from there.
 
 ### How the model is chosen
@@ -99,7 +99,7 @@ If the exFAT mount does not allow running programs, the launcher copies the runt
 - **Never auto-picked as chat models:** `models/embeddings/` (use `--embed`), `models/vision/` and any `mmproj*.gguf` projector (use `--vision`), and anything outside `models/` (e.g. `other-models/whisper/`).
 - **Vision:** `--vision` picks the largest `models/vision/<name>/` folder that fits and runs it as `-m <model> --mmproj <mmproj file>`. `--vision Qwen2.5-VL` picks a folder by name, and `--model Qwen2.5-VL` also adds the matching mmproj automatically. Windows: `-Vision` / `-VisionName`. To add another vision model, make a new `models/vision/<name>/` folder holding the model `.gguf` plus its `mmproj*.gguf`.
 - **Speech-to-text:** the Whisper files in `other-models/whisper/` run with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` / `whisper-server`), not with `llama-server`. See `other-models/whisper/README.txt`.
-- Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--embed` (embeddings server), `--vision [name]`, and `-- <extra llama-server args>`.
+- Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--bg` / `--status` / `--stop` (background server), `--embed` (embeddings server), `--vision [name]`, and `-- <extra llama-server args>`.
 
 ## Omarchy (bootable, offline)
 
@@ -126,9 +126,33 @@ sudo ./build-omarchy-partition.sh free-space --device /dev/sdX   # deletes only 
    ```
    (Before the integration is installed, mount the drive manually: `sudo mkdir -p /mnt/gguf && sudo mount -o uid=$(id -u),gid=$(id -g) LABEL=GGUF /mnt/gguf`.)
 
-The integration also works on an Omarchy install that already exists (for example on a computer's internal disk). Run `install-gguf-integration.sh` there and the drive auto-mounts at `/mnt/gguf` when plugged in (udev rule + `mnt-gguf.mount`). `gguf-llama.service` (systemd user unit) then runs `launch.sh`, which picks the model for that machine's hardware. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
+### Omarchy that is already installed (no ISO needed)
+
+Plug in the drive. The desktop mounts it at `/run/media/$USER/GGUF` (not `/mnt/gguf`, which only exists after the integration below is installed), so run everything from that folder:
+
+```bash
+cd /run/media/$USER/GGUF            # or find it with: findmnt -S LABEL=GGUF
+bash launch.sh --bg                 # starts the server in the background; open http://127.0.0.1:8080
+bash launch.sh --status             # is it running?   bash launch.sh --stop   # stop it
+bash omarchy/install-gguf-integration.sh --no-mount   # optional: start at login, no sudo
+```
+
+Leave out `--no-mount` to also install the `/mnt/gguf` mount unit and udev rule (uses sudo). `gguf-llama.service` (a systemd user unit) then runs `launch.sh`, which picks the model for that machine. To change the launcher flags, set `Environment=GGUF_LAUNCH_ARGS=--code` in `~/.config/systemd/user/gguf-llama.service`.
 
 **Limits:** Omarchy installs hardware-specific packages for the machine it was installed on. It usually boots on other x86_64 hardware, but some GPUs (especially NVIDIA) may need extra drivers that are not set up for that machine. TPM auto-unlock is tied to the install machine; other machines ask for the LUKS password.
+
+## Troubleshooting (Linux / Omarchy)
+
+| Symptom | Cause and fix |
+|---|---|
+| `bash /mnt/gguf/omarchy/install-gguf-integration.sh` says *No such file* | `/mnt/gguf` only exists after the integration is installed. Run the script from where the drive is mounted now (`/run/media/$USER/GGUF/omarchy/…`, see `findmnt -S LABEL=GGUF`). `--no-mount` skips the `/mnt/gguf` part. |
+| The server stops when I close the terminal | `launch.sh` runs in the foreground by default. Use `launch.sh --bg` (stop with `--stop`), or install the autostart service. |
+| *Port 8080 is already in use* | Another server is running. `launch.sh --status` / `--stop`, or pick another port with `--port 8090`. To see what holds the port: `ss -ltnp 'sport = :8080'`. |
+| The machine runs out of memory when I start `llama-server` by hand | Without `-c` it uses the model's full context and 4 request slots, which can add several GB of KV cache. `launch.sh` sets `-c 4096 -np 1` on 8 GB machines; if you run the binary yourself, pass the same flags. |
+| Old CPU (no AVX2, e.g. a 2012-era Intel Core) | Works. The Linux runtime ships several CPU builds and picks the best one automatically, so nothing needs to be rebuilt. Qwen3-4B Q4_K_M was run successfully this way on an 8 GB Ivy Bridge machine. Replies are slower; `--model Qwen3-1.7B` or `Qwen3-0.6B` is faster. |
+| I copied the runtime and model to the internal disk | Keep every `lib*.so` file next to `llama-server` (or set `LD_LIBRARY_PATH` to that folder). The launcher does this for you in `~/.cache/gguf-drive/` when the drive is mounted noexec. Use `--model /path/to/file.gguf` for a model that is not on the drive. |
+| Where are the logs? | `~/.local/state/gguf-drive/server.log` (`--bg`), or `journalctl --user -u gguf-llama -f` (service). Check it is up: `curl -s http://127.0.0.1:8080/health`. |
+| *no API key is set and CORS allows all origins* in the log | Expected: the server listens on `127.0.0.1` only, so only this computer can reach it. Do not change `--host` to `0.0.0.0` on a shared network. |
 
 ## Adding more models and non-GGUF resources
 
