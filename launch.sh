@@ -100,9 +100,28 @@ GPUBUDGET=$(( VRAM * 90 / 100 ))
 [ "$CPU_ONLY" = 1 ] && GPUBUDGET=0
 need() { echo $(( $1 * 110 / 100 + GB )); }   # weights + ~10% + 1 GB KV/context
 
+# ---- split (sharded) GGUF models: <name>-00001-of-00002.gguf + <name>-00002-of-00002.gguf ... ----
+# llama.cpp loads the other shards automatically when it is given shard 00001, so only shard 00001 is a
+# selectable model, and its size for fit checks is the total of all shards.
+is_split() { basename "$1" | grep -Eq -- '-[0-9]{5}-of-[0-9]{5}\.gguf$'; }
+is_later_shard() { is_split "$1" && ! basename "$1" | grep -Eq -- '-00001-of-[0-9]{5}\.gguf$'; }
+first_shard() {  # print the shard-00001 path for any shard of a split model
+  local d b; d=$(dirname "$1"); b=$(basename "$1")
+  echo "$d/$(echo "$b" | sed -E 's/-[0-9]{5}-of-([0-9]{5})\.gguf$/-00001-of-\1.gguf/')"
+}
+model_size() {  # file size, or the combined size of all shards for a split model
+  local t=0 f
+  if is_split "$1"; then
+    for f in "$(dirname "$1")"/$(basename "$1" | sed -E 's/-[0-9]{5}-of-([0-9]{5})\.gguf$/-?????-of-\1.gguf/'); do
+      [ -f "$f" ] && t=$(( t + $(fsize "$f") ))
+    done
+    echo "$t"
+  else fsize "$1"; fi
+}
+
 list_models() { find "$DRIVE/models" -type f -name '*.gguf' ! -name '._*' 2>/dev/null | sort; }
 # Chat candidates: everything except embeddings, vision models, and mmproj projector files
-chat_models() { list_models | grep -v '/embeddings/' | grep -v '/vision/' | grep -iv '/mmproj[^/]*$'; }
+chat_models() { list_models | grep -v '/embeddings/' | grep -v '/vision/' | grep -iv '/mmproj[^/]*$' | while read -r m; do is_later_shard "$m" || echo "$m"; done; }
 is_mmproj() { basename "$1" | grep -qi '^mmproj'; }
 # For a vision folder: print the main model (largest non-mmproj .gguf) and its mmproj file
 vision_pair() {
@@ -117,14 +136,16 @@ vision_pair() {
 if [ "$LIST" = 1 ]; then
   echo "Host: $OS $ARCH | RAM $RAMGB GB | GPU $GPU VRAM $(( VRAM / GB )) GB | RAM budget $(( BUDGET / GB )) GB | runtime $RT"
   echo "  fits  size      kind    file"
-  list_models | while read -r m; do s=$(fsize "$m"); n=$(need "$s")
+  list_models | while read -r m; do s=$(model_size "$m"); n=$(need "$s")
     fit=no; { [ "$n" -le "$BUDGET" ] || [ "$n" -le "$GPUBUDGET" ]; } && fit=yes
     kind=chat
     case "$m" in */embeddings/*) kind=embed;; */vision/*) kind=vision;; esac
     echo "$m" | grep -qi coder && kind=code
     is_mmproj "$m" && { kind=mmproj; fit=-; }
+    is_later_shard "$m" && { kind=shard; fit=-; }
     printf '  %-4s %6s GB  %-7s %s\n' "$fit" "$(awk -v s="$s" 'BEGIN{printf "%.1f", s/1073741824}')" "$kind" "${m#$DRIVE/}"; done
   echo "  (vision + mmproj files are only used with --vision; embeddings only with --embed)"
+  echo "  (split models: size = all shards combined; 'shard' = extra part loaded automatically with shard 00001)"
   exit 0
 fi
 
@@ -132,7 +153,9 @@ fi
 MODEL=""
 if [ -n "$MODEL_OVERRIDE" ]; then
   if [ -f "$MODEL_OVERRIDE" ]; then MODEL="$MODEL_OVERRIDE"
-  else MODEL=$(list_models | grep -iv '/mmproj[^/]*$' | grep -i -- "$MODEL_OVERRIDE" | head -1); fi
+  else MODEL=$(chat_models | grep -iv '/mmproj[^/]*$' | grep -i -- "$MODEL_OVERRIDE" | head -1)
+    [ -z "$MODEL" ] && MODEL=$(list_models | grep -iv '/mmproj[^/]*$' | grep -i -- "$MODEL_OVERRIDE" | head -1); fi
+  if [ -n "$MODEL" ] && is_later_shard "$MODEL"; then MODEL=$(first_shard "$MODEL"); fi
   [ -z "$MODEL" ] && { echo "No model matches '$MODEL_OVERRIDE'. Try --list."; exit 1; }
   is_mmproj "$MODEL" && { echo "$MODEL is a vision projector (mmproj), not a model. Use --vision."; exit 1; }
   case "$MODEL" in */vision/*) vision_pair "$(dirname "$MODEL")"; MMPROJ="$vp";; esac
@@ -155,7 +178,7 @@ elif [ "$EMBED" = 1 ]; then
 else
   best=""; bestsize=0; fb=""; fbsize=0
   for m in $(chat_models | tr '\n' ' '); do
-    s=$(fsize "$m"); n=$(need "$s")
+    s=$(model_size "$m"); n=$(need "$s")
     { [ "$n" -le "$BUDGET" ] || [ "$n" -le "$GPUBUDGET" ]; } || continue
     iscode=0; echo "$m" | grep -qi coder && iscode=1
     if { [ "$PREFER" = code ] && [ $iscode = 1 ]; } || { [ "$PREFER" = general ] && [ $iscode = 0 ]; }; then
@@ -166,11 +189,11 @@ else
   done
   MODEL=${best:-$fb}
   if [ -z "$MODEL" ]; then  # nothing "fits": take the smallest chat model
-    MODEL=$(for m in $(chat_models); do echo "$(fsize "$m") $m"; done | sort -n | head -1 | cut -d' ' -f2-)
+    MODEL=$(for m in $(chat_models); do echo "$(model_size "$m") $m"; done | sort -n | head -1 | cut -d' ' -f2-)
   fi
 fi
 [ -z "$MODEL" ] && { echo "No .gguf models found under $DRIVE/models"; exit 1; }
-MSIZE=$(fsize "$MODEL")
+MSIZE=$(model_size "$MODEL")
 
 if [ -z "$CTX" ]; then
   if [ "$RAMGB" -le 8 ]; then CTX=4096; elif [ "$RAMGB" -lt 24 ]; then CTX=8192; else CTX=16384; fi

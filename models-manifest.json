@@ -156,6 +156,28 @@
       "group": "whisper",
       "kind": "whisper",
       "note": "Whisper large-v3-turbo (multilingual speech-to-text, high quality); runs with whisper.cpp"
+    },
+    {
+      "dir": "models/tier3-32gb-plus",
+      "file": "Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+      "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00001-of-00002.gguf",
+      "size": 23664328800,
+      "sha256": "93808e18f16e4b34ed3a40d016f1eaa4464e520ccc4b247cba1d842d71137f4a",
+      "group": "heavy",
+      "kind": "chat",
+      "note": "Qwen4-35B-A3B abliterated (UD-Q4_K_M), shard 1 of 2; needs shard 2 (the required PLE table) beside it. Start this file; llama.cpp loads shard 2 automatically. Needs ~36 GB RAM/VRAM."
+    },
+    {
+      "dir": "models/tier3-32gb-plus",
+      "file": "Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+      "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "url": "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-UD-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-abliterated-UD-Q4_K_M-00002-of-00002.gguf",
+      "size": 11520258240,
+      "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+      "group": "heavy",
+      "kind": "shard",
+      "note": "Qwen4-35B-A3B abliterated, shard 2 of 2 (required PLE table, not a standalone model). Keep it next to shard 1."
     }
   ],
   "runtimes": {

@@ -32,6 +32,18 @@ function Need($s) { return $s * 1.10 + $GB }
 
 $Models = Get-ChildItem -Path (Join-Path $Drive "models") -Recurse -Filter *.gguf | Where-Object { $_.Name -notlike "._*" } | Sort-Object FullName
 function IsMmproj($f) { return $f.Name -match "^mmproj" }
+function IsLaterShard($f) { return ($f.Name -match "-(\d{5})-of-\d{5}\.gguf$") -and ($Matches[1] -ne "00001") }
+function FirstShard($f) {
+  if ($f.Name -match "-(\d{5})-of-(\d{5})\.gguf$") { $n = $f.Name -replace "-\d{5}-of-(\d{5})\.gguf$", '-00001-of-$1.gguf'; $p = Join-Path $f.DirectoryName $n; if (Test-Path $p) { return Get-Item $p } }
+  return $f
+}
+function ModelSize($f) {
+  if ($f.Name -match "-\d{5}-of-(\d{5})\.gguf$") {
+    $tot = $f.DirectoryName; $pat = $f.Name -replace "-\d{5}-of-(\d{5})\.gguf$", '-?????-of-$1.gguf'
+    return [int64](Get-ChildItem -Path $f.DirectoryName -Filter $pat | Where-Object { $_.Name -notlike "._*" } | Measure-Object Length -Sum).Sum
+  }
+  return [int64]$f.Length
+}
 function VisionPair($dir) {
   $g = Get-ChildItem -Path $dir -Filter *.gguf | Where-Object { $_.Name -notlike "._*" }
   $m = $g | Where-Object { -not (IsMmproj $_) } | Sort-Object Length -Descending | Select-Object -First 1
@@ -41,16 +53,21 @@ function VisionPair($dir) {
 $Mmproj = $null
 if ($List) {
   "Host: Windows x64 | RAM $RamGB GB | GPU $Gpu VRAM $([math]::Round($Vram/$GB,1)) GB | runtime $Rt"
-  foreach ($m in $Models) { $fit = if ((Need $m.Length) -le $Budget -or (Need $m.Length) -le $GpuBudget) { "yes" } else { "no" }
+  foreach ($m in $Models) { $fit = if ((Need (ModelSize $m)) -le $Budget -or (Need (ModelSize $m)) -le $GpuBudget) { "yes" } else { "no" }
     $kind = if (IsMmproj $m) { "mmproj" } elseif ($m.FullName -match "\\vision\\") { "vision" } elseif ($m.FullName -match "\\embeddings\\") { "embed" } elseif ($m.Name -match "coder") { "code" } else { "chat" }
     if ($kind -eq "mmproj") { $fit = "-" }
-    "  {0,-4} {1,6:N1} GB  {2,-7} {3}" -f $fit, ($m.Length/$GB), $kind, $m.FullName.Substring($Drive.Length+1) }
+    if (IsLaterShard $m) { $kind = "shard"; $fit = "-" }
+    "  {0,-4} {1,6:N1} GB  {2,-7} {3}" -f $fit, ((ModelSize $m)/$GB), $kind, $m.FullName.Substring($Drive.Length+1) }
   "  (vision + mmproj files are only used with -Vision; embeddings only with -Embed)"
+  "  (split models: size = all shards combined; 'shard' = extra part loaded automatically with shard 00001)"
   exit 0
 }
 $Chosen = $null
 if ($Model) {
-  if (Test-Path $Model) { $Chosen = Get-Item $Model } else { $Chosen = $Models | Where-Object { -not (IsMmproj $_) -and $_.FullName -like "*$Model*" } | Select-Object -First 1 }
+  if (Test-Path $Model) { $Chosen = Get-Item $Model } else {
+    $Chosen = $Models | Where-Object { -not (IsMmproj $_) -and -not (IsLaterShard $_) -and $_.FullName -like "*$Model*" } | Select-Object -First 1
+    if (-not $Chosen) { $Chosen = $Models | Where-Object { -not (IsMmproj $_) -and $_.FullName -like "*$Model*" } | Select-Object -First 1 } }
+  if ($Chosen -and (IsLaterShard $Chosen)) { $Chosen = FirstShard $Chosen }
   if (-not $Chosen) { throw "No model matches '$Model'. Try -List." }
   if (IsMmproj $Chosen) { throw "$($Chosen.Name) is a vision projector (mmproj). Use -Vision." }
   if ($Chosen.FullName -match "\\vision\\") { $Mmproj = (VisionPair $Chosen.DirectoryName)[1] }
@@ -71,12 +88,12 @@ if ($Model) {
 } elseif ($Embed) {
   $Chosen = $Models | Where-Object { $_.FullName -match "\\embeddings\\" } | Select-Object -First 1
 } else {
-  $chat = $Models | Where-Object { $_.FullName -notmatch "\\embeddings\\" -and $_.FullName -notmatch "\\vision\\" -and -not (IsMmproj $_) }
-  $fits = $chat | Where-Object { (Need $_.Length) -le $Budget -or (Need $_.Length) -le $GpuBudget }
+  $chat = $Models | Where-Object { $_.FullName -notmatch "\\embeddings\\" -and $_.FullName -notmatch "\\vision\\" -and -not (IsMmproj $_) -and -not (IsLaterShard $_) }
+  $fits = $chat | Where-Object { (Need (ModelSize $_)) -le $Budget -or (Need (ModelSize $_)) -le $GpuBudget }
   $pref = if ($Code) { $fits | Where-Object { $_.Name -match "coder" } } else { $fits | Where-Object { $_.Name -notmatch "coder" } }
-  $Chosen = $pref | Sort-Object Length -Descending | Select-Object -First 1
-  if (-not $Chosen) { $Chosen = $fits | Sort-Object Length -Descending | Select-Object -First 1 }
-  if (-not $Chosen) { $Chosen = $chat | Sort-Object Length | Select-Object -First 1 }
+  $Chosen = $pref | Sort-Object { ModelSize $_ } -Descending | Select-Object -First 1
+  if (-not $Chosen) { $Chosen = $fits | Sort-Object { ModelSize $_ } -Descending | Select-Object -First 1 }
+  if (-not $Chosen) { $Chosen = $chat | Sort-Object { ModelSize $_ } | Select-Object -First 1 }
 }
 if (-not $Chosen) { throw "No .gguf models found under $Drive\models" }
 if ($Ctx -eq 0) { $Ctx = if ($RamGB -le 8) { 4096 } elseif ($RamGB -lt 24) { 8192 } else { 16384 } }
@@ -88,7 +105,7 @@ if ($Mmproj) { $SrvArgs += @("--mmproj", $Mmproj.FullName) }
 $Bin = Join-Path $RtDir "llama-server.exe"
 "Host:    Windows x64, RAM $RamGB GB, GPU: $Gpu ($([math]::Round($Vram/$GB,1)) GB VRAM)"
 "Runtime: $Rt"
-"Model:   $($Chosen.FullName.Substring($Drive.Length+1)) ($([math]::Round($Chosen.Length/1MB)) MB), ctx $Ctx"
+"Model:   $($Chosen.FullName.Substring($Drive.Length+1)) ($([math]::Round((ModelSize $Chosen)/1MB)) MB), ctx $Ctx"
 if ($Mmproj) { "Vision:  $($Mmproj.FullName.Substring($Drive.Length+1))" }
 "Open:    http://127.0.0.1:$Port"
 if ($DryRun) { "DRY RUN: $Bin $($SrvArgs -join ' ')"; exit 0 }

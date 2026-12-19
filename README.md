@@ -33,7 +33,7 @@ It is **not** a hosted service and does not phone home. Model files are not stor
    ./download-runtimes.sh           # llama.cpp prebuilt binaries (official ggml-org/llama.cpp release) -> runtimes/
    ./download-models.sh             # core .gguf models (tiers 1-2 + embeddings) from Hugging Face -> models/
    ./download-models.sh --extra --vision --whisper   # optional: Gemma-3-12B, Qwen2.5-VL-7B vision (+mmproj), Whisper speech models
-   ./download-heavy-models.sh       # optional: Qwen2.5-Coder-32B (~19.9 GB), Qwen3-30B-A3B (~18.6 GB), Llama-3.3-70B (~42.5 GB)
+   ./download-heavy-models.sh       # optional: Qwen2.5-Coder-32B (~19.9 GB), Qwen3-30B-A3B (~18.6 GB), Llama-3.3-70B (~42.5 GB), Qwen4-35B-A3B abliterated (~35.2 GB, 2 shards)
    ./download-omarchy-iso.sh        # optional: official Omarchy x86_64 ISO (~6.4 GB) + sha256 -> omarchy/iso/
    ./verify-models.sh               # checks GGUF header + size of every model (add --sha for full SHA-256)
    ```
@@ -56,7 +56,7 @@ GGUF/
 ├── models/
 │   ├── tier1-4to8gb/             Qwen3-0.6B Q8_0, Qwen3-1.7B Q4_K_M, Qwen3-4B Q4_K_M
 │   ├── tier2-8to16gb/            Qwen3-8B, Qwen2.5-Coder-7B-Instruct, Qwen3-14B, Gemma-3-12B-it (Q4_K_M)
-│   ├── tier3-32gb-plus/          Qwen2.5-Coder-32B-Instruct, Qwen3-30B-A3B (MoE), Llama-3.3-70B-Instruct (Q4_K_M)
+│   ├── tier3-32gb-plus/          Qwen2.5-Coder-32B-Instruct, Qwen3-30B-A3B (MoE), Llama-3.3-70B-Instruct (Q4_K_M), Qwen4-35B-A3B abliterated (UD-Q4_K_M, 2 shards)
 │   ├── embeddings/               nomic-embed-text-v1.5 Q8_0
 │   └── vision/
 │       └── Qwen2.5-VL-7B-Instruct/   Q4_K_M model + mmproj (Q8_0) projector, used only with --vision
@@ -67,7 +67,7 @@ GGUF/
 ├── omarchy/                      Omarchy boot and auto-start kit, plus iso/omarchy-4.6.1-x86.iso
 ├── models-manifest.json          URLs, sizes, and sha256 for every model
 ├── download-models.sh            Top up models (internet needed on the prep machine only)
-├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B, Qwen3-30B-A3B, Llama-3.3-70B
+├── download-heavy-models.sh      Tier 3: Qwen2.5-Coder-32B, Qwen3-30B-A3B, Llama-3.3-70B, Qwen4-35B-A3B abliterated
 ├── download-runtimes.sh          Get the llama.cpp prebuilt binaries into runtimes/
 ├── download-omarchy-iso.sh       Get the latest official Omarchy ISO
 └── verify-models.sh              Offline integrity check (GGUF magic, size, and optional --sha; includes whisper files)
@@ -98,6 +98,7 @@ If the exFAT mount does not allow running programs, the launcher copies the runt
 - Rough results: **8 GB** → Qwen3-4B · **16 GB** → Qwen3-14B · **32 GB** → Qwen3-30B-A3B (general) or Qwen2.5-Coder-32B (with `--code`) · **64 GB** → Llama-3.3-70B, if you downloaded it.
 - **Never auto-picked as chat models:** `models/embeddings/` (use `--embed`), `models/vision/` and any `mmproj*.gguf` projector (use `--vision`), and anything outside `models/` (e.g. `other-models/whisper/`).
 - **Vision:** `--vision` picks the largest `models/vision/<name>/` folder that fits and runs it as `-m <model> --mmproj <mmproj file>`. `--vision Qwen2.5-VL` picks a folder by name, and `--model Qwen2.5-VL` also adds the matching mmproj automatically. Windows: `-Vision` / `-VisionName`. To add another vision model, make a new `models/vision/<name>/` folder holding the model `.gguf` plus its `mmproj*.gguf`.
+- **Split (sharded) models:** Qwen4-35B-A3B abliterated comes as two files, `...-00001-of-00002.gguf` (the model) and `...-00002-of-00002.gguf` (a required companion table). Keep both in the same folder. The launcher treats shard 00001 as the model, counts both shards toward its size, never picks shard 00002 by itself, and llama.cpp loads shard 00002 automatically. Start it by name with `--model Qwen4` (`-Model Qwen4` on Windows). It needs a machine with about 36 GB of RAM/VRAM, and the bundled llama.cpp b13171 supports the Qwen4 architecture.
 - **Speech-to-text:** the Whisper files in `other-models/whisper/` run with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (`whisper-cli` / `whisper-server`), not with `llama-server`. See `other-models/whisper/README.txt`.
 - Overrides: `--model Qwen3-1.7B`, `--ctx 8192`, `--port 8090`, `--cpu`, `--bg` / `--status` / `--stop` (background server), `--embed` (embeddings server), `--vision [name]`, and `-- <extra llama-server args>`.
 
